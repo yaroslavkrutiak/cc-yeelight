@@ -25,17 +25,29 @@ All over the local network using Yeelight's published LAN protocol. No cloud, no
 
 ## Install
 
+From the npm registry (recommended):
+
+```sh
+npm install -g cc-yeelight
+```
+
+Or one-shot via `npx` (no global install — useful for trying it):
+
+```sh
+npx -y cc-yeelight discover
+```
+
+Or install straight from GitHub if you want the bleeding edge:
+
 ```sh
 npm install -g github:yaroslavkrutiak/cc-yeelight
 ```
 
-That installs a `cc-yeelight` command on your `$PATH`. Verify:
+Verify:
 
 ```sh
 cc-yeelight --version
 ```
-
-> Want a specific version? Append a tag: `github:yaroslavkrutiak/cc-yeelight#v0.1.0`.
 
 ---
 

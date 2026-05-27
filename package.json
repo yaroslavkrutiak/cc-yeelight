@@ -1,6 +1,6 @@
 {
   "name": "cc-yeelight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Claude Code hooks that turn a Yeelight Screen Light Bar into a focus-aware status indicator — solid status colors when you're at the terminal, breathing pulse when you're away.",
   "keywords": [
     "claude-code",
