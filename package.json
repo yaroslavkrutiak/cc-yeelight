@@ -1,0 +1,39 @@
+{
+  "name": "cc-yeelight",
+  "version": "0.1.0",
+  "description": "Claude Code hooks that turn a Yeelight Screen Light Bar into a focus-aware status indicator — solid status colors when you're at the terminal, breathing pulse when you're away.",
+  "keywords": [
+    "claude-code",
+    "claude",
+    "yeelight",
+    "smart-light",
+    "hooks",
+    "screen-light-bar",
+    "ambient-notification"
+  ],
+  "license": "MIT",
+  "author": "Yaroslav Krutiak",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yaroslavkrutiak/cc-yeelight.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yaroslavkrutiak/cc-yeelight/issues"
+  },
+  "homepage": "https://github.com/yaroslavkrutiak/cc-yeelight#readme",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "cc-yeelight": "bin/cc-yeelight.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node bin/cc-yeelight.js test"
+  }
+}

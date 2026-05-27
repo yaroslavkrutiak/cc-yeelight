@@ -1,0 +1,36 @@
+{
+  "host": "192.168.1.100",
+  "port": 55443,
+  "notification": {
+    "color": 16753920,
+    "minBright": 20,
+    "maxBright": 90,
+    "durationMs": 1500
+  },
+  "stop": {
+    "color": 65280,
+    "minBright": 20,
+    "maxBright": 90,
+    "durationMs": 1000
+  },
+  "focused": {
+    "softPulse": {
+      "color": 16753920,
+      "minBright": 25,
+      "maxBright": 55,
+      "durationMs": 2000
+    },
+    "needInput": {
+      "color": 16711680,
+      "bright": 50
+    },
+    "working": {
+      "color": 65280,
+      "bright": 50
+    },
+    "done": {
+      "color": 16777215,
+      "bright": 50
+    }
+  }
+}

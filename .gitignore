@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.log
+config.json
+*.bak
+*.bak.*
+.claude/settings.local.json
+.code-review-graph/
