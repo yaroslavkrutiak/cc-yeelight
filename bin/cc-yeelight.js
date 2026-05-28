@@ -13,8 +13,6 @@ const CONFIG_DIR = path.join(XDG_CONFIG, 'cc-yeelight');
 const CONFIG_PATH = process.env.CC_YEELIGHT_CONFIG || path.join(CONFIG_DIR, 'config.json');
 const FRONT_STATE_PATH =
   process.env.CC_YEELIGHT_FRONT_STATE || path.join(os.tmpdir(), 'cc-yeelight-front.json');
-const BG_STATE_PATH =
-  process.env.CC_YEELIGHT_BG_STATE || path.join(os.tmpdir(), 'cc-yeelight-bg.json');
 const CLAUDE_SETTINGS_PATH = path.join(os.homedir(), '.claude', 'settings.json');
 
 // ---------- defaults ----------
@@ -22,26 +20,22 @@ const CLAUDE_SETTINGS_PATH = path.join(os.homedir(), '.claude', 'settings.json')
 const DEFAULTS = {
   port: 55443,
   // breaths: 0 = infinite (loops until cancel), 1+ = finite (auto-restores after)
-  notification: { color: 0xffa500, minBright: 20, maxBright: 90, durationMs: 1500, breaths: 1 },
-  stop: { color: 0x00ff00, minBright: 20, maxBright: 90, durationMs: 1000, breaths: 1 },
+  // preserveColor: true (default) pulses brightness against the bar's current color/temperature.
+  //                false switches the bar to `color` (RGB) for the duration of the pulse.
+  notification: { color: 0xffa500, preserveColor: true, minBright: 20, maxBright: 90, durationMs: 1500, breaths: 1 },
+  stop: { color: 0x00ff00, preserveColor: true, minBright: 20, maxBright: 90, durationMs: 1000, breaths: 1 },
   focused: {
-    softPulse: { color: 0xffa500, minBright: 25, maxBright: 55, durationMs: 2000, breaths: 1 },
-    needInput: { color: 0xff0000, bright: 50 },
-    working: { color: 0x00ff00, bright: 50 },
-    done: { color: 0xffffff, bright: 50 },
+    softPulse: { color: 0xffa500, preserveColor: true, minBright: 25, maxBright: 55, durationMs: 2000, breaths: 1 },
   },
 };
 
 const CONFIG_TEMPLATE = {
   host: null,
   port: 55443,
-  notification: { color: 16753920, minBright: 20, maxBright: 90, durationMs: 1500, breaths: 1 },
-  stop: { color: 65280, minBright: 20, maxBright: 90, durationMs: 1000, breaths: 1 },
+  notification: { color: 16753920, preserveColor: true, minBright: 20, maxBright: 90, durationMs: 1500, breaths: 1 },
+  stop: { color: 65280, preserveColor: true, minBright: 20, maxBright: 90, durationMs: 1000, breaths: 1 },
   focused: {
-    softPulse: { color: 16753920, minBright: 25, maxBright: 55, durationMs: 2000, breaths: 1 },
-    needInput: { color: 16711680, bright: 50 },
-    working: { color: 65280, bright: 50 },
-    done: { color: 16777215, bright: 50 },
+    softPulse: { color: 16753920, preserveColor: true, minBright: 25, maxBright: 55, durationMs: 2000, breaths: 1 },
   },
 };
 
@@ -49,7 +43,6 @@ const HOOK_BINDINGS = {
   Notification: 'cc-yeelight notify',
   Stop: 'cc-yeelight stop-event',
   UserPromptSubmit: 'cc-yeelight working',
-  SessionStart: 'cc-yeelight session-start',
   SessionEnd: 'cc-yeelight session-end',
 };
 
@@ -181,45 +174,30 @@ function sendCommands(host, port, requests, { timeoutMs = 3000, drainMs = 350 } 
 // ---------- state capture / restore ----------
 
 const FRONT_PROPS = ['power', 'color_mode', 'ct', 'rgb', 'bright', 'hue', 'sat'];
-const BG_PROPS = ['bg_power', 'bg_lmode', 'bg_ct', 'bg_rgb', 'bg_bright', 'bg_hue', 'bg_sat'];
 
 async function captureState(cfg) {
   const res = await sendCommands(cfg.host, cfg.port, [
-    { id: 1, method: 'get_prop', params: [...FRONT_PROPS, ...BG_PROPS] },
+    { id: 1, method: 'get_prop', params: [...FRONT_PROPS] },
   ]);
   const r = res.find((x) => x.id === 1)?.result || [];
   return {
-    front: {
-      power: r[0] || 'on',
-      color_mode: Number(r[1]) || 2,
-      ct: Number(r[2]) || 4000,
-      rgb: Number(r[3]) || 0,
-      bright: Number(r[4]) || 50,
-      hue: Number(r[5]) || 0,
-      sat: Number(r[6]) || 0,
-    },
-    bg: {
-      power: r[7] || 'off',
-      lmode: Number(r[8]) || 1,
-      ct: Number(r[9]) || 4000,
-      rgb: Number(r[10]) || 0,
-      bright: Number(r[11]) || 50,
-      hue: Number(r[12]) || 0,
-      sat: Number(r[13]) || 0,
-    },
+    power: r[0] || 'on',
+    color_mode: Number(r[1]) || 2,
+    ct: Number(r[2]) || 4000,
+    rgb: Number(r[3]) || 0,
+    bright: Number(r[4]) || 50,
+    hue: Number(r[5]) || 0,
+    sat: Number(r[6]) || 0,
   };
 }
 
 async function ensureFrontStateSaved(cfg) {
-  if (fs.existsSync(FRONT_STATE_PATH)) return;
+  if (fs.existsSync(FRONT_STATE_PATH)) {
+    try { return JSON.parse(fs.readFileSync(FRONT_STATE_PATH, 'utf8')); } catch {}
+  }
   const s = await captureState(cfg);
-  fs.writeFileSync(FRONT_STATE_PATH, JSON.stringify(s.front));
-}
-
-async function ensureBgStateSaved(cfg) {
-  if (fs.existsSync(BG_STATE_PATH)) return;
-  const s = await captureState(cfg);
-  fs.writeFileSync(BG_STATE_PATH, JSON.stringify(s.bg));
+  fs.writeFileSync(FRONT_STATE_PATH, JSON.stringify(s));
+  return s;
 }
 
 async function restoreFrontState(cfg) {
@@ -245,33 +223,30 @@ async function restoreFrontState(cfg) {
   try { fs.unlinkSync(FRONT_STATE_PATH); } catch {}
 }
 
-async function restoreBgState(cfg) {
-  if (!fs.existsSync(BG_STATE_PATH)) {
-    await sendCommands(cfg.host, cfg.port, [{ id: 1, method: 'bg_stop_cf', params: [] }]);
-    return;
-  }
-  let s;
-  try { s = JSON.parse(fs.readFileSync(BG_STATE_PATH, 'utf8')); }
-  catch { try { fs.unlinkSync(BG_STATE_PATH); } catch {} return; }
-
-  const cmds = [{ id: 1, method: 'bg_stop_cf', params: [] }];
-  if (s.power === 'off') {
-    cmds.push({ id: 2, method: 'bg_set_power', params: ['off', 'smooth', 300] });
-  } else {
-    cmds.push({ id: 2, method: 'bg_set_power', params: ['on', 'smooth', 200] });
-    if (s.lmode === 1) cmds.push({ id: 3, method: 'bg_set_rgb', params: [s.rgb, 'smooth', 300] });
-    else if (s.lmode === 3) cmds.push({ id: 3, method: 'bg_set_hsv', params: [s.hue, s.sat, 'smooth', 300] });
-    else cmds.push({ id: 3, method: 'bg_set_ct_abx', params: [s.ct, 'smooth', 300] });
-    if (s.bright > 0) cmds.push({ id: 4, method: 'bg_set_bright', params: [s.bright, 'smooth', 300] });
-  }
-  await sendCommands(cfg.host, cfg.port, cmds, { drainMs: 700, timeoutMs: 4000 });
-  try { fs.unlinkSync(BG_STATE_PATH); } catch {}
-}
-
 // ---------- behaviors ----------
 
-function breathExpression({ color, minBright, maxBright, durationMs }) {
-  return `${durationMs},1,${color},${maxBright},${durationMs},1,${color},${minBright}`;
+// Yeelight color-flow tuple format: duration,mode,value,brightness
+// mode: 1 = RGB color, 2 = color temperature (Kelvin), 7 = sleep.
+function breathExpression({ value, minBright, maxBright, durationMs, mode = 1 }) {
+  return `${durationMs},${mode},${value},${maxBright},${durationMs},${mode},${value},${minBright}`;
+}
+
+// Decide what colour the breath should ride on. `preserveColor` (default true) keeps
+// the bar's current color_mode + value, so a 3000K warm-white desk lamp just dims and
+// brightens instead of jumping to RGB orange/green. `preserveColor: false` forces the
+// configured RGB `color` for an obviously-colored alert.
+function resolveBreathTarget(profile, state) {
+  if (profile.preserveColor === false) {
+    return { mode: 1, value: Number(profile.color) | 0 };
+  }
+  if (state?.color_mode === 2 && Number.isFinite(state.ct) && state.ct > 0) {
+    return { mode: 2, value: state.ct };
+  }
+  if (state?.color_mode === 1 && Number.isFinite(state.rgb)) {
+    return { mode: 1, value: state.rgb };
+  }
+  // HSV (3) or unknown — start_cf can't ride HSV, so fall back to configured RGB.
+  return { mode: 1, value: Number(profile.color) | 0 };
 }
 
 function scheduleDetachedFrontRestore(delayMs) {
@@ -285,13 +260,21 @@ function scheduleDetachedFrontRestore(delayMs) {
 }
 
 async function startFrontPulse(cfg, profile) {
-  await ensureFrontStateSaved(cfg);
+  const state = await ensureFrontStateSaved(cfg);
   const breaths = Math.max(0, Number(profile.breaths ?? 0) | 0);
   const count = breaths > 0 ? breaths * 2 : 0;
+  const { mode, value } = resolveBreathTarget(profile, state);
+  const expr = breathExpression({
+    value,
+    mode,
+    minBright: profile.minBright,
+    maxBright: profile.maxBright,
+    durationMs: profile.durationMs,
+  });
   await sendCommands(cfg.host, cfg.port, [
     { id: 1, method: 'set_power', params: ['on', 'smooth', 200] },
     // action=1 means stay at last frame when the flow ends — we restore explicitly.
-    { id: 2, method: 'start_cf', params: [count, 1, breathExpression(profile)] },
+    { id: 2, method: 'start_cf', params: [count, 1, expr] },
   ]);
   if (breaths > 0) {
     const restoreAfter = profile.durationMs * count + 250;
@@ -299,32 +282,13 @@ async function startFrontPulse(cfg, profile) {
   }
 }
 
-async function bgSolid(cfg, color, bright) {
-  await ensureBgStateSaved(cfg);
-  await sendCommands(
-    cfg.host, cfg.port,
-    [
-      { id: 1, method: 'bg_stop_cf', params: [] },
-      { id: 2, method: 'bg_set_power', params: ['on', 'smooth', 200] },
-      { id: 3, method: 'bg_set_rgb', params: [color, 'smooth', 300] },
-      { id: 4, method: 'bg_set_bright', params: [bright, 'smooth', 300] },
-    ],
-    { drainMs: 600, timeoutMs: 3500 },
-  );
-}
-
 async function notify(cfg) {
-  if (isTerminalFocused()) {
-    await bgSolid(cfg, cfg.focused.needInput.color, cfg.focused.needInput.bright);
-    await startFrontPulse(cfg, cfg.focused.softPulse);
-  } else {
-    await startFrontPulse(cfg, cfg.notification);
-  }
+  await startFrontPulse(cfg, isTerminalFocused() ? cfg.focused.softPulse : cfg.notification);
 }
 
 async function stopEvent(cfg) {
   if (isTerminalFocused()) {
-    await bgSolid(cfg, cfg.focused.done.color, cfg.focused.done.bright);
+    // You were looking — no extra notice. Just clear any pending pulse.
     await restoreFrontState(cfg);
   } else {
     await startFrontPulse(cfg, cfg.stop);
@@ -332,23 +296,16 @@ async function stopEvent(cfg) {
 }
 
 async function working(cfg) {
-  // UserPromptSubmit always implies focus — the user just typed in the terminal.
-  await bgSolid(cfg, cfg.focused.working.color, cfg.focused.working.bright);
+  // UserPromptSubmit: the user just typed in the terminal — kill any pulse, restore.
   await restoreFrontState(cfg);
 }
 
-async function sessionStartCmd(cfg) {
-  await ensureBgStateSaved(cfg);
-}
-
 async function sessionEndCmd(cfg) {
-  await restoreBgState(cfg);
   await restoreFrontState(cfg);
 }
 
 async function cancelCmd(cfg) {
   await restoreFrontState(cfg);
-  await restoreBgState(cfg);
 }
 
 async function quickTest(cfg) {
@@ -359,21 +316,11 @@ async function quickTest(cfg) {
   );
   const before = await captureState(cfg);
   console.log('State before:', JSON.stringify(before, null, 2));
-  await ensureFrontStateSaved(cfg);
-  await ensureBgStateSaved(cfg);
-  console.log('Cycling BG: red 2s -> green 2s -> white 2s ...');
-  await bgSolid(cfg, cfg.focused.needInput.color, cfg.focused.needInput.bright);
-  await new Promise((r) => setTimeout(r, 2000));
-  await bgSolid(cfg, cfg.focused.working.color, cfg.focused.working.bright);
-  await new Promise((r) => setTimeout(r, 2000));
-  await bgSolid(cfg, cfg.focused.done.color, cfg.focused.done.bright);
-  await new Promise((r) => setTimeout(r, 2000));
-  console.log('Front: soft amber pulse 4s...');
+  console.log('Front: soft pulse (preserves current color/temperature) ...');
   await startFrontPulse(cfg, cfg.focused.softPulse);
   await new Promise((r) => setTimeout(r, 4000));
-  console.log('Restoring both channels...');
+  console.log('Restoring front...');
   await restoreFrontState(cfg);
-  await restoreBgState(cfg);
   await new Promise((r) => setTimeout(r, 800));
   const after = await captureState(cfg);
   console.log('State after:', JSON.stringify(after, null, 2));
@@ -648,7 +595,7 @@ function configCmd(args) {
           '  cc-yeelight config set notification.breaths 1\n' +
           '  cc-yeelight config set focused.softPulse.maxBright 40\n' +
           '  cc-yeelight config set notification.color 0xff8800\n' +
-          '  cc-yeelight config get focused.needInput.color',
+          '  cc-yeelight config set notification.preserveColor false',
       );
       process.exit(1);
   }
@@ -707,7 +654,6 @@ async function main() {
       case 'notify':        requireHost(cfg); await notify(cfg); return;
       case 'stop-event':    requireHost(cfg); await stopEvent(cfg); return;
       case 'working':       requireHost(cfg); await working(cfg); return;
-      case 'session-start': requireHost(cfg); await sessionStartCmd(cfg); return;
       case 'session-end':   requireHost(cfg); await sessionEndCmd(cfg); return;
       case 'cancel':        requireHost(cfg); await cancelCmd(cfg); return;
       case '_restore-front-after': {
@@ -734,16 +680,15 @@ async function main() {
             '  config unset <dotted.key>         Remove a value\n' +
             '  config path                       Print the config file path\n\n' +
             'Diagnostics:\n' +
-            '  state               Print front + bg state of the bar\n' +
+            '  state               Print front-light state of the bar\n' +
             '  focus               Print terminal-focus detection result\n' +
-            '  test                Cycle BG colors + soft pulse, then restore\n\n' +
+            '  test                Soft front pulse, then restore\n\n' +
             'Hook commands (also invokable manually):\n' +
             '  notify              Notification event (Claude needs your input)\n' +
             '  stop-event          Stop event (Claude finished a turn)\n' +
             '  working             UserPromptSubmit event (you replied)\n' +
-            '  session-start       SessionStart event (snapshot BG state)\n' +
-            '  session-end         SessionEnd event (restore BG + front)\n' +
-            '  cancel              Manual: stop everything, restore both channels',
+            '  session-end         SessionEnd event (restore front)\n' +
+            '  cancel              Manual: stop any pulse, restore front',
         );
         process.exit(0);
     }

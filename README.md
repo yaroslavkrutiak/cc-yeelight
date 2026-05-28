@@ -2,12 +2,9 @@
 
 Turn your **Yeelight Screen Light Bar** into a focus-aware status indicator for **Claude Code**.
 
-- When you're **looking at the terminal**, the bar's **back light** changes color to show Claude's state:
-  - 🔴 **red** — Claude needs your input
-  - 🟢 **green** — Claude is working
-  - ⚪ **white** — Claude finished
-- When you're **looking somewhere else**, the bar's **front light** does a soft breathing pulse to catch your eye.
-- When you reply, the breathing stops and the bar returns to your previous state.
+- When Claude needs your input (or finishes a turn) and you're **not** at the terminal, the bar does a single breathing pulse to catch your eye — by default it rides the bar's current color/temperature (a warm-white desk lamp just dims and brightens).
+- When you **are** at the terminal, the pulse becomes a much gentler dim-and-brighten so it doesn't pull focus.
+- When you reply, the breathing stops and the bar returns to its previous brightness.
 
 All over the local network using Yeelight's published LAN protocol. No cloud, no Mi Home runtime, no polling.
 
@@ -15,11 +12,11 @@ All over the local network using Yeelight's published LAN protocol. No cloud, no
 
 ## Requirements
 
-- A Yeelight Screen Light Bar with two channels (front + ambient). Tested on the **Pro** model — `yeelink.light.lamp15`. Other Yeelight WiFi devices with `bg_*` methods should work too; single-channel bars will pulse the only light they have.
+- A Yeelight WiFi light. Tested on the Screen Light Bar **Pro** — `yeelink.light.lamp15`. Any single-channel Yeelight bulb/bar that supports `start_cf` should work.
 - **LAN Control enabled** on the bar (toggle in the Yeelight app — see [Setup](#setup)).
 - **Node.js ≥ 18** on the machine running Claude Code.
-- **Claude Code** ≥ the version that supports hooks (`Notification`, `Stop`, `UserPromptSubmit`, `SessionStart`, `SessionEnd`).
-- **macOS** for focus detection. On Linux/Windows the tool still works — it just always behaves as "unfocused" (i.e., pulses the front bar) since `lsappinfo`/`osascript` aren't available.
+- **Claude Code** ≥ the version that supports hooks (`Notification`, `Stop`, `UserPromptSubmit`, `SessionEnd`).
+- **macOS** for focus detection. On Linux/Windows the tool still works — it just always behaves as "unfocused" (i.e., pulses harder) since `lsappinfo`/`osascript` aren't available.
 
 ---
 
@@ -59,7 +56,6 @@ cc-yeelight --version
 2. Pair the bar / open it from your device list.
 3. Open the bar's settings (three-dot / gear icon).
 4. Toggle **LAN Control** to **ON**.
-5. Repeat for the ambient back-light entity if it appears as a separate device.
 
 ### 2. Create a config
 
@@ -102,7 +98,7 @@ Open `~/.config/cc-yeelight/config.json` and set `"host"` to the IP (without the
 cc-yeelight test
 ```
 
-You should see the back light cycle **red → green → white** (2s each), then the front bar will softly pulse amber for 4s, then the bar restores its prior state. The command also prints `State before` and `State after`; they should match.
+The bar will softly pulse for ~4s preserving its current color/temperature, then restore its prior state. The command also prints `State before` and `State after`; they should match.
 
 ### 6. Install the hooks
 
@@ -110,15 +106,14 @@ You should see the back light cycle **red → green → white** (2s each), then 
 cc-yeelight install-hooks
 ```
 
-This merges five hook entries into `~/.claude/settings.json` (backing up the existing file first):
+This merges four hook entries into `~/.claude/settings.json` (backing up the existing file first):
 
 | Hook event | Command | Effect |
 |---|---|---|
 | `Notification` | `cc-yeelight notify` | needs your input |
 | `Stop` | `cc-yeelight stop-event` | turn finished |
-| `UserPromptSubmit` | `cc-yeelight working` | you replied → working |
-| `SessionStart` | `cc-yeelight session-start` | snapshot BG state |
-| `SessionEnd` | `cc-yeelight session-end` | restore BG + front |
+| `UserPromptSubmit` | `cc-yeelight working` | you replied → cancel pulse |
+| `SessionEnd` | `cc-yeelight session-end` | safety net: stop any pulse |
 
 Existing hooks in your settings (e.g. status-line, formatter, other plugins) are left untouched.
 
@@ -132,29 +127,19 @@ cc-yeelight uninstall-hooks
 
 ## How it behaves
 
-### Focused (your terminal is the frontmost app)
-
-| Event | Back light | Front light |
+| Event | Focused (terminal is frontmost) | Unfocused (you're elsewhere) |
 |---|---|---|
-| You typed a message | **green** solid | restored to prior state |
-| Claude wants input | **red** solid | soft amber pulse (gentle, 25–55% range) |
-| Claude finished | **white** solid | restored to prior state |
-
-### Unfocused (you're in another app / away)
-
-| Event | Back light | Front light |
-|---|---|---|
-| You typed a message | unchanged | restored to prior state |
-| Claude wants input | unchanged | **amber** breathing (20–90%) |
-| Claude finished | unchanged | **green** breathing (20–90%) |
+| You typed a message | pulse cancelled, bar restored | pulse cancelled, bar restored |
+| Claude wants input | gentle pulse (25–55% range) | breathing (20–90%) |
+| Claude finished | bar restored (no extra notice) | breathing (20–90%) |
 
 Focus is checked **per event** — switching apps mid-turn is handled correctly on the next event.
 
-Each front-bar pulse defaults to **a single breath**, then auto-restores the bar to its prior state (color temperature, brightness, color mode). Tune the count per event with `cc-yeelight config set notification.breaths N` (or `stop.breaths`, `focused.softPulse.breaths`). Use `0` for an infinite pulse that only stops on the next event.
+Each pulse defaults to **a single breath** that **preserves the bar's current color temperature** — a 3000K warm-white desk lamp just dims and brightens, it does not jump to RGB orange/green. Set `preserveColor: false` on any event to opt into a colored pulse using the configured `color`. Tune the count per event with `cc-yeelight config set notification.breaths N` (or `stop.breaths`, `focused.softPulse.breaths`). Use `0` for an infinite pulse that only stops on the next event.
 
 ### State restoration
 
-The bar's pre-session state (both front and back) is snapshotted on `SessionStart` and restored on `SessionEnd`. Each pulse also snapshots the front state before changing it, then a detached worker explicitly restores `set_ct_abx`/`set_rgb`/`set_bright` after the breath count completes — so color temperature is preserved exactly across notifications.
+Each pulse snapshots the bar's state (color mode, CT/RGB, brightness, power) before changing it, then a detached worker explicitly restores `set_ct_abx`/`set_rgb`/`set_bright` after the breath count completes — so color temperature is preserved exactly across notifications. `SessionEnd` is also wired up as a safety net to clear any in-flight pulse if Claude exits unexpectedly.
 
 ---
 
@@ -168,6 +153,7 @@ The bar's pre-session state (both front and back) is snapshotted on `SessionStar
   "port": 55443,
   "notification": {
     "color": 16753920,
+    "preserveColor": true,
     "minBright": 20,
     "maxBright": 90,
     "durationMs": 1500,
@@ -175,6 +161,7 @@ The bar's pre-session state (both front and back) is snapshotted on `SessionStar
   },
   "stop": {
     "color": 65280,
+    "preserveColor": true,
     "minBright": 20,
     "maxBright": 90,
     "durationMs": 1000,
@@ -183,14 +170,12 @@ The bar's pre-session state (both front and back) is snapshotted on `SessionStar
   "focused": {
     "softPulse": {
       "color": 16753920,
+      "preserveColor": true,
       "minBright": 25,
       "maxBright": 55,
       "durationMs": 2000,
       "breaths": 1
-    },
-    "needInput": { "color": 16711680, "bright": 50 },
-    "working":   { "color": 65280,    "bright": 50 },
-    "done":      { "color": 16777215, "bright": 50 }
+    }
   }
 }
 ```
@@ -205,17 +190,31 @@ The number of breath cycles each pulse plays before the front bar auto-restores 
 
 The restore happens via a detached background process, so the hook itself returns within ~1.5s — Claude is not blocked.
 
+### `preserveColor`
+
+Controls whether a breath rides on the bar's **current color/temperature** or switches to the configured RGB `color`.
+
+- `preserveColor: true` (default) — the breath uses the bar's current `color_mode` and value, so a warm-white CT desk lamp just dims and brightens. `color` is ignored. (If the bar is in HSV mode, it falls back to the configured RGB.)
+- `preserveColor: false` — the breath uses the configured `color` (24-bit RGB) for a deliberately tinted alert.
+
+Per-event, e.g.:
+
+```sh
+cc-yeelight config set notification.preserveColor false   # amber alert pulse
+cc-yeelight config set stop.preserveColor true            # green-on-warm-white off
+```
+
 ### Editing config from the CLI
 
 You can edit any value without opening the file:
 
 ```sh
 cc-yeelight config list
-cc-yeelight config get focused.needInput.color
+cc-yeelight config get notification.color
 cc-yeelight config set notification.breaths 3
 cc-yeelight config set focused.softPulse.color 0xff8800
-cc-yeelight config set focused.needInput.color "#ff0033"
-cc-yeelight config unset focused.done
+cc-yeelight config set notification.preserveColor false
+cc-yeelight config unset focused.softPulse.preserveColor
 cc-yeelight config path
 ```
 
@@ -243,8 +242,7 @@ Hex (`0xRRGGBB` or `#RRGGBB`), numbers, `true`/`false`, and `null` are all parse
 | `CC_YEELIGHT_CONFIG` | `$XDG_CONFIG_HOME/cc-yeelight/config.json` | Override config file path |
 | `CC_YEELIGHT_HOST` | (from config) | Override bar IP |
 | `CC_YEELIGHT_PORT` | `55443` | Override bar TCP port |
-| `CC_YEELIGHT_FRONT_STATE` | `$TMPDIR/cc-yeelight-front.json` | Override front-state file |
-| `CC_YEELIGHT_BG_STATE` | `$TMPDIR/cc-yeelight-bg.json` | Override BG-state file |
+| `CC_YEELIGHT_FRONT_STATE` | `$TMPDIR/cc-yeelight-front.json` | Override state-snapshot file |
 
 ---
 
@@ -265,17 +263,16 @@ Configuration:
   config path                       Print the config file path
 
 Diagnostics:
-  state                             Print front + bg state of the bar
+  state                             Print the bar's current state
   focus                             Print terminal-focus detection result
-  test                              Cycle BG colors + soft pulse, then restore
+  test                              Soft pulse for 4s, then restore
 
 Hook commands (also invokable manually):
   notify                            Notification event (Claude needs your input)
   stop-event                        Stop event (Claude finished a turn)
   working                           UserPromptSubmit event (you replied)
-  session-start                     SessionStart event (snapshot BG state)
-  session-end                       SessionEnd event (restore BG + front)
-  cancel                            Manual: stop everything, restore both channels
+  session-end                       SessionEnd event (safety net: clear pulse)
+  cancel                            Manual: stop any pulse, restore the bar
 ```
 
 ---
@@ -300,9 +297,6 @@ SSDP multicast doesn't cross subnets. Make sure you're on the same Wi-Fi/SSID/VL
 **Bar starts breathing but never stops**
 Run `cc-yeelight cancel` to clear it manually. If it happens repeatedly, your `~/.claude/settings.json` may have old hooks pointing at an absolute path from a previous install — run `cc-yeelight uninstall-hooks` then `cc-yeelight install-hooks` to refresh them.
 
-**Back light didn't change color, only front did**
-Your bar may not be a two-channel model, or the ambient entity isn't paired. `cc-yeelight state` will show `"bg.power"` — if it's missing or always `"off"` even after `cc-yeelight test`, your bar likely doesn't expose the `bg_*` methods. The front-pulse fallback still works for everything.
-
 **Focus detection always says `false`**
 Either you're not on macOS, or `$TERM_PROGRAM` isn't being set by your terminal. Run `cc-yeelight focus` to see what's detected — if `term_program` is `<unset>`, your terminal isn't exporting it. tmux's `default-terminal` setting sometimes overwrites it; ensure your `.tmux.conf` does **not** clobber `$TERM_PROGRAM`.
 
@@ -318,11 +312,9 @@ The Yeelight LAN protocol is a newline-delimited JSON-RPC over TCP/55443. Each r
 
 cc-yeelight uses these methods:
 
-- `get_prop` — read current state (front + bg in one call)
-- `set_power`, `set_rgb`, `set_ct_abx`, `set_hsv`, `set_bright` — restore front state
-- `bg_set_power`, `bg_set_rgb`, `bg_set_bright`, `bg_set_ct_abx`, `bg_set_hsv` — control the back light
-- `start_cf` / `stop_cf` — color flow (front breathing)
-- `bg_stop_cf` — stop any back-light flow
+- `get_prop` — read current state (power, color mode, CT, RGB, brightness)
+- `set_power`, `set_rgb`, `set_ct_abx`, `set_hsv`, `set_bright` — restore prior state
+- `start_cf` / `stop_cf` — color flow (the breathing animation)
 
 Discovery uses SSDP on UDP multicast 239.255.255.250:1982 (note: 1982, not the standard 1900) with `ST: wifi_bulb`.
 
