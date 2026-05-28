@@ -150,9 +150,11 @@ cc-yeelight uninstall-hooks
 
 Focus is checked **per event** — switching apps mid-turn is handled correctly on the next event.
 
+Each front-bar pulse defaults to **a single breath**, then auto-restores the bar to its prior state (color temperature, brightness, color mode). Tune the count per event with `cc-yeelight config set notification.breaths N` (or `stop.breaths`, `focused.softPulse.breaths`). Use `0` for an infinite pulse that only stops on the next event.
+
 ### State restoration
 
-The bar's pre-session state (both front and back) is snapshotted on `SessionStart` and restored on `SessionEnd`. Each pulse also snapshots the front state before changing it, so `cc-yeelight working` and `cc-yeelight session-end` restore correctly.
+The bar's pre-session state (both front and back) is snapshotted on `SessionStart` and restored on `SessionEnd`. Each pulse also snapshots the front state before changing it, then a detached worker explicitly restores `set_ct_abx`/`set_rgb`/`set_bright` after the breath count completes — so color temperature is preserved exactly across notifications.
 
 ---
 
@@ -168,20 +170,23 @@ The bar's pre-session state (both front and back) is snapshotted on `SessionStar
     "color": 16753920,
     "minBright": 20,
     "maxBright": 90,
-    "durationMs": 1500
+    "durationMs": 1500,
+    "breaths": 1
   },
   "stop": {
     "color": 65280,
     "minBright": 20,
     "maxBright": 90,
-    "durationMs": 1000
+    "durationMs": 1000,
+    "breaths": 1
   },
   "focused": {
     "softPulse": {
       "color": 16753920,
       "minBright": 25,
       "maxBright": 55,
-      "durationMs": 2000
+      "durationMs": 2000,
+      "breaths": 1
     },
     "needInput": { "color": 16711680, "bright": 50 },
     "working":   { "color": 65280,    "bright": 50 },
@@ -189,6 +194,32 @@ The bar's pre-session state (both front and back) is snapshotted on `SessionStar
   }
 }
 ```
+
+### `breaths`
+
+The number of breath cycles each pulse plays before the front bar auto-restores to its prior state (CT, brightness, color mode all preserved).
+
+- `breaths: 1` (default) — single breath, ~`durationMs × 2` long, then back to normal.
+- `breaths: 0` — infinite, keeps breathing until the next event cancels it (`UserPromptSubmit` for Notification pulses, manual `cc-yeelight cancel` otherwise).
+- `breaths: N` — N full breath cycles, then restore.
+
+The restore happens via a detached background process, so the hook itself returns within ~1.5s — Claude is not blocked.
+
+### Editing config from the CLI
+
+You can edit any value without opening the file:
+
+```sh
+cc-yeelight config list
+cc-yeelight config get focused.needInput.color
+cc-yeelight config set notification.breaths 3
+cc-yeelight config set focused.softPulse.color 0xff8800
+cc-yeelight config set focused.needInput.color "#ff0033"
+cc-yeelight config unset focused.done
+cc-yeelight config path
+```
+
+Hex (`0xRRGGBB` or `#RRGGBB`), numbers, `true`/`false`, and `null` are all parsed automatically.
 
 `color` is a 24-bit RGB integer. Some helpful values:
 
@@ -221,23 +252,30 @@ The bar's pre-session state (both front and back) is snapshotted on `SessionStar
 
 ```text
 Setup:
-  init                Create config at ~/.config/cc-yeelight/config.json
-  discover            SSDP scan for Yeelight devices on the LAN
-  install-hooks       Wire into ~/.claude/settings.json
-  uninstall-hooks     Remove cc-yeelight entries from ~/.claude/settings.json
+  init                              Create config at ~/.config/cc-yeelight/config.json
+  discover                          SSDP scan for Yeelight devices on the LAN
+  install-hooks                     Wire into ~/.claude/settings.json
+  uninstall-hooks                   Remove cc-yeelight entries from ~/.claude/settings.json
+
+Configuration:
+  config list                       Print full config
+  config get <dotted.key>           Print a single value
+  config set <dotted.key> <value>   Update a value (hex colors accepted)
+  config unset <dotted.key>         Remove a value
+  config path                       Print the config file path
 
 Diagnostics:
-  state               Print front + bg state of the bar
-  focus               Print terminal-focus detection result
-  test                Cycle BG colors + soft pulse, then restore
+  state                             Print front + bg state of the bar
+  focus                             Print terminal-focus detection result
+  test                              Cycle BG colors + soft pulse, then restore
 
 Hook commands (also invokable manually):
-  notify              Notification event (Claude needs your input)
-  stop-event          Stop event (Claude finished a turn)
-  working             UserPromptSubmit event (you replied)
-  session-start       SessionStart event (snapshot BG state)
-  session-end         SessionEnd event (restore BG + front)
-  cancel              Manual: stop everything, restore both channels
+  notify                            Notification event (Claude needs your input)
+  stop-event                        Stop event (Claude finished a turn)
+  working                           UserPromptSubmit event (you replied)
+  session-start                     SessionStart event (snapshot BG state)
+  session-end                       SessionEnd event (restore BG + front)
+  cancel                            Manual: stop everything, restore both channels
 ```
 
 ---

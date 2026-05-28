@@ -21,10 +21,11 @@ const CLAUDE_SETTINGS_PATH = path.join(os.homedir(), '.claude', 'settings.json')
 
 const DEFAULTS = {
   port: 55443,
-  notification: { color: 0xffa500, minBright: 20, maxBright: 90, durationMs: 1500 },
-  stop: { color: 0x00ff00, minBright: 20, maxBright: 90, durationMs: 1000 },
+  // breaths: 0 = infinite (loops until cancel), 1+ = finite (auto-restores after)
+  notification: { color: 0xffa500, minBright: 20, maxBright: 90, durationMs: 1500, breaths: 1 },
+  stop: { color: 0x00ff00, minBright: 20, maxBright: 90, durationMs: 1000, breaths: 1 },
   focused: {
-    softPulse: { color: 0xffa500, minBright: 25, maxBright: 55, durationMs: 2000 },
+    softPulse: { color: 0xffa500, minBright: 25, maxBright: 55, durationMs: 2000, breaths: 1 },
     needInput: { color: 0xff0000, bright: 50 },
     working: { color: 0x00ff00, bright: 50 },
     done: { color: 0xffffff, bright: 50 },
@@ -34,10 +35,10 @@ const DEFAULTS = {
 const CONFIG_TEMPLATE = {
   host: null,
   port: 55443,
-  notification: { color: 16753920, minBright: 20, maxBright: 90, durationMs: 1500 },
-  stop: { color: 65280, minBright: 20, maxBright: 90, durationMs: 1000 },
+  notification: { color: 16753920, minBright: 20, maxBright: 90, durationMs: 1500, breaths: 1 },
+  stop: { color: 65280, minBright: 20, maxBright: 90, durationMs: 1000, breaths: 1 },
   focused: {
-    softPulse: { color: 16753920, minBright: 25, maxBright: 55, durationMs: 2000 },
+    softPulse: { color: 16753920, minBright: 25, maxBright: 55, durationMs: 2000, breaths: 1 },
     needInput: { color: 16711680, bright: 50 },
     working: { color: 65280, bright: 50 },
     done: { color: 16777215, bright: 50 },
@@ -273,13 +274,29 @@ function breathExpression({ color, minBright, maxBright, durationMs }) {
   return `${durationMs},1,${color},${maxBright},${durationMs},1,${color},${minBright}`;
 }
 
+function scheduleDetachedFrontRestore(delayMs) {
+  const { spawn } = require('node:child_process');
+  const child = spawn(
+    process.execPath,
+    [__filename, '_restore-front-after', String(delayMs)],
+    { detached: true, stdio: 'ignore' },
+  );
+  child.unref();
+}
+
 async function startFrontPulse(cfg, profile) {
   await ensureFrontStateSaved(cfg);
+  const breaths = Math.max(0, Number(profile.breaths ?? 0) | 0);
+  const count = breaths > 0 ? breaths * 2 : 0;
   await sendCommands(cfg.host, cfg.port, [
     { id: 1, method: 'set_power', params: ['on', 'smooth', 200] },
-    // count=0 infinite, action=1 stay at last frame on stop_cf
-    { id: 2, method: 'start_cf', params: [0, 1, breathExpression(profile)] },
+    // action=1 means stay at last frame when the flow ends — we restore explicitly.
+    { id: 2, method: 'start_cf', params: [count, 1, breathExpression(profile)] },
   ]);
+  if (breaths > 0) {
+    const restoreAfter = profile.durationMs * count + 250;
+    scheduleDetachedFrontRestore(restoreAfter);
+  }
 }
 
 async function bgSolid(cfg, color, bright) {
@@ -499,6 +516,144 @@ function uninstallHooksCmd() {
   if (backup) console.log(`Backup at ${backup}`);
 }
 
+// ---------- config get/set/list ----------
+
+function parseConfigValue(raw) {
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  if (raw === 'null') return null;
+  if (/^0x[0-9a-f]+$/i.test(raw)) return parseInt(raw, 16);
+  if (/^#[0-9a-f]{6}$/i.test(raw)) return parseInt(raw.slice(1), 16);
+  if (/^-?\d+(\.\d+)?$/.test(raw)) return Number(raw);
+  return raw;
+}
+
+function getNested(obj, dottedKey) {
+  return dottedKey.split('.').reduce(
+    (acc, k) => (acc !== undefined && acc !== null ? acc[k] : undefined),
+    obj,
+  );
+}
+
+function setNested(obj, dottedKey, value) {
+  const parts = dottedKey.split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i];
+    if (typeof cur[k] !== 'object' || cur[k] === null || Array.isArray(cur[k])) {
+      cur[k] = {};
+    }
+    cur = cur[k];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+function deleteNested(obj, dottedKey) {
+  const parts = dottedKey.split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (typeof cur?.[parts[i]] !== 'object' || cur[parts[i]] === null) return false;
+    cur = cur[parts[i]];
+  }
+  if (parts[parts.length - 1] in cur) {
+    delete cur[parts[parts.length - 1]];
+    return true;
+  }
+  return false;
+}
+
+function loadConfigFileRaw() {
+  if (!fs.existsSync(CONFIG_PATH)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (err) {
+    console.error(`config parse error (${CONFIG_PATH}): ${err.message}`);
+    process.exit(1);
+  }
+}
+
+function writeConfigFile(obj) {
+  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(obj, null, 2) + '\n');
+}
+
+function configCmd(args) {
+  const sub = args[0];
+  switch (sub) {
+    case 'path':
+      console.log(CONFIG_PATH);
+      return;
+    case 'list': {
+      const cfg = loadConfigFileRaw();
+      console.log(JSON.stringify(cfg, null, 2));
+      return;
+    }
+    case 'get': {
+      const key = args[1];
+      if (!key) {
+        console.error('Usage: cc-yeelight config get <dotted.key>');
+        process.exit(1);
+      }
+      const cfg = loadConfigFileRaw();
+      const value = getNested(cfg, key);
+      if (value === undefined) {
+        console.error(`Key "${key}" is not set.`);
+        process.exit(1);
+      }
+      console.log(typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value));
+      return;
+    }
+    case 'set': {
+      const key = args[1];
+      const raw = args[2];
+      if (!key || raw === undefined) {
+        console.error('Usage: cc-yeelight config set <dotted.key> <value>');
+        console.error('Hex colors accepted (e.g. 0xff0000 or #ff0000)');
+        process.exit(1);
+      }
+      const cfg = loadConfigFileRaw();
+      const value = parseConfigValue(raw);
+      setNested(cfg, key, value);
+      writeConfigFile(cfg);
+      console.log(`${key} = ${typeof value === 'object' ? JSON.stringify(value) : value}`);
+      return;
+    }
+    case 'unset':
+    case 'delete':
+    case 'rm': {
+      const key = args[1];
+      if (!key) {
+        console.error('Usage: cc-yeelight config unset <dotted.key>');
+        process.exit(1);
+      }
+      const cfg = loadConfigFileRaw();
+      if (deleteNested(cfg, key)) {
+        writeConfigFile(cfg);
+        console.log(`deleted ${key}`);
+      } else {
+        console.error(`Key "${key}" was not set.`);
+        process.exit(1);
+      }
+      return;
+    }
+    default:
+      console.error(
+        'Usage: cc-yeelight config <sub> [args]\n\n' +
+          '  list                List all current config (JSON)\n' +
+          '  get <key>           Read a value by dotted key\n' +
+          '  set <key> <value>   Write a value (accepts 0xRRGGBB, #RRGGBB, numbers, booleans)\n' +
+          '  unset <key>         Remove a key\n' +
+          '  path                Print the config file path\n\n' +
+          'Examples:\n' +
+          '  cc-yeelight config set notification.breaths 1\n' +
+          '  cc-yeelight config set focused.softPulse.maxBright 40\n' +
+          '  cc-yeelight config set notification.color 0xff8800\n' +
+          '  cc-yeelight config get focused.needInput.color',
+      );
+      process.exit(1);
+  }
+}
+
 // ---------- main ----------
 
 function readPackageVersion() {
@@ -555,6 +710,14 @@ async function main() {
       case 'session-start': requireHost(cfg); await sessionStartCmd(cfg); return;
       case 'session-end':   requireHost(cfg); await sessionEndCmd(cfg); return;
       case 'cancel':        requireHost(cfg); await cancelCmd(cfg); return;
+      case '_restore-front-after': {
+        requireHost(cfg);
+        const delayMs = Number(argv[1] || 0);
+        await new Promise((r) => setTimeout(r, delayMs));
+        await restoreFrontState(cfg);
+        return;
+      }
+      case 'config':        return configCmd(argv.slice(1));
       default:
         console.error(
           `cc-yeelight v${readPackageVersion()}\n\n` +
@@ -564,6 +727,12 @@ async function main() {
             '  discover            SSDP scan for Yeelight devices on the LAN\n' +
             '  install-hooks       Wire into ~/.claude/settings.json\n' +
             '  uninstall-hooks     Remove cc-yeelight entries from ~/.claude/settings.json\n\n' +
+            'Configuration:\n' +
+            '  config list                       Print full config\n' +
+            '  config get <dotted.key>           Print a single value\n' +
+            '  config set <dotted.key> <value>   Update a value (hex colors accepted)\n' +
+            '  config unset <dotted.key>         Remove a value\n' +
+            '  config path                       Print the config file path\n\n' +
             'Diagnostics:\n' +
             '  state               Print front + bg state of the bar\n' +
             '  focus               Print terminal-focus detection result\n' +

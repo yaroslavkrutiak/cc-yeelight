@@ -5,20 +5,23 @@
     "color": 16753920,
     "minBright": 20,
     "maxBright": 90,
-    "durationMs": 1500
+    "durationMs": 1500,
+    "breaths": 1
   },
   "stop": {
     "color": 65280,
     "minBright": 20,
     "maxBright": 90,
-    "durationMs": 1000
+    "durationMs": 1000,
+    "breaths": 1
   },
   "focused": {
     "softPulse": {
       "color": 16753920,
       "minBright": 25,
       "maxBright": 55,
-      "durationMs": 2000
+      "durationMs": 2000,
+      "breaths": 1
     },
     "needInput": {
       "color": 16711680,
