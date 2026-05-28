@@ -1,5 +1,10 @@
 # cc-yeelight
 
+[![npm version](https://img.shields.io/npm/v/cc-yeelight.svg)](https://www.npmjs.com/package/cc-yeelight)
+[![npm downloads](https://img.shields.io/npm/dm/cc-yeelight.svg)](https://www.npmjs.com/package/cc-yeelight)
+[![node](https://img.shields.io/node/v/cc-yeelight.svg)](https://nodejs.org)
+[![license](https://img.shields.io/npm/l/cc-yeelight.svg)](./LICENSE)
+
 Turn your **Yeelight Screen Light Bar** into a focus-aware status indicator for **Claude Code**.
 
 - When Claude needs your input (or finishes a turn) and you're **not** at the terminal, the bar does a single breathing pulse to catch your eye — by default it rides the bar's current color/temperature (a warm-white desk lamp just dims and brightens).
@@ -319,6 +324,49 @@ cc-yeelight uses these methods:
 Discovery uses SSDP on UDP multicast 239.255.255.250:1982 (note: 1982, not the standard 1900) with `ST: wifi_bulb`.
 
 Reference: [Yeelight Inter-Operation Spec](https://www.yeelight.com/download/Yeelight_Inter-Operation_Spec.pdf).
+
+---
+
+## Compatibility
+
+| Surface | Status |
+|---|---|
+| **Claude Code hooks** | `Notification`, `Stop`, `UserPromptSubmit`, `SessionEnd` — installed via `cc-yeelight install-hooks`. |
+| **Yeelight device** | Tested on **Yeelight Screen Light Bar Pro** (`yeelink.light.lamp15`). Any Yeelight WiFi light that exposes `start_cf` / `set_ct_abx` / `set_rgb` over the LAN protocol should work — color/temperature breath rides whichever `color_mode` the bar reports. |
+| **Node.js** | ≥ 18 (uses `node:net`, `node:dgram`, `node:fs`, `node:child_process` — no native modules, no transitive dependencies). |
+| **macOS** | Focus detection (`isTerminalFocused`) uses `lsappinfo` / `osascript`. Tested on macOS 13+. |
+| **Linux / Windows** | The tool runs and pulses the bar correctly, but **focus detection is unavailable** — it always behaves as "unfocused" (the louder pulse). Configure `notification` / `stop` profiles accordingly. |
+| **Tested terminals** | Apple Terminal, iTerm2, WezTerm, Ghostty, Warp, Alacritty, kitty, Tabby, Hyper, VS Code / Cursor integrated terminals. Detection keys off `$TERM_PROGRAM`. |
+
+## Known limitations
+
+- **Overlapping pulses can briefly desync state.** Each pulse schedules a detached restore by `durationMs × breaths × 2 + 250 ms`. If a second event fires inside that window (notify → notify, or notify → stop), the older restore may complete after the newer one and leave the bar slightly dim until the next event corrects it. Run `cc-yeelight cancel` if it ever sticks. A generation-token fix is on the roadmap.
+- **macOS-only focus detection.** Linux/Windows users get the unfocused profile for every event. Contributions adding `xdotool` / `wmctrl` / Windows focus detection are welcome.
+- **State snapshot lives in `$TMPDIR`.** On macOS this is `/var/folders/...` and survives reboots but can be purged on low disk. If the bar is reset or its state changes outside cc-yeelight, the next pulse may restore stale values; trigger a fresh `cc-yeelight cancel` to clean up.
+- **Hook timeout budget is 8 s.** Focus detection probes have a combined ~2.7 s synchronous worst case (`lsappinfo` 1.2 s + `osascript` 1.5 s) before TCP work begins. On a slow LAN this can approach the limit.
+- **HSV bars fall back to RGB.** Yeelight's `start_cf` color flow doesn't support HSV mode (3) directly; if your bar reports `color_mode: 3`, the breath uses the configured RGB `color` instead.
+
+## Development & contributing
+
+```sh
+git clone https://github.com/yaroslavkrutiak/cc-yeelight.git
+cd cc-yeelight
+node bin/cc-yeelight.js --version
+```
+
+There are no build steps and no runtime dependencies. To exercise against a real bar, point `CC_YEELIGHT_HOST` at it and run:
+
+```sh
+CC_YEELIGHT_HOST=192.168.1.42 node bin/cc-yeelight.js test
+```
+
+Pull requests are welcome — please keep the package dependency-free and the CLI under one file. For bigger changes (new platforms, new device families) open an issue first so we can sketch the surface together.
+
+Bug reports and feature requests: <https://github.com/yaroslavkrutiak/cc-yeelight/issues>.
+
+## Changelog
+
+See [CHANGELOG.md](./CHANGELOG.md) for the version history.
 
 ---
 
